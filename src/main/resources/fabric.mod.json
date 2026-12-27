@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "mininghelper",
+  "version": "${version}",
+  "name": "Mining Helper",
+  "description": "Display-only Hypixel SkyBlock mining helper: ability timers, Rolling Miner, profit tracker, powder panel, fuel bar, shaft info, deployable timers, timer/stopwatch/alarm. No automation.",
+  "custom": { "credits": "Inspired by NoFrills (WhatYouThing, GPL-3.0) for Mineshaft corpse/Shaft Announce behavior" },
+  "license": "GPL-3.0-only",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.example.mininghelper.MiningHelperClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.2",
+    "minecraft": "26.1.x",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

@@ -1,0 +1,199 @@
+package com.example.mininghelper;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.scores.DisplaySlot;
+import net.minecraft.world.scores.Objective;
+import net.minecraft.world.scores.PlayerScoreEntry;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/** Glue: chat, ticking, area detection, loadout warning, shaft announce, sack parsing. */
+public final class Trackers {
+    private static String area = "";
+    private static int loadout = -1;
+    private static long ticks;
+    private static long shaftDue = -1;
+    private static Supplier<Screen> pendingScreen;
+
+    // ---------------- chat ----------------
+    public static void onChat(Component message) {
+        String raw = message.getString();
+        AbilityTracker.onChat(raw);
+        Powder.onChat(raw);
+
+        try {
+            Matcher m = Pattern.compile(Config.get().loadoutPattern).matcher(raw);
+            if (m.find()) {
+                loadout = Integer.parseInt(m.group(1));
+                checkLoadout();
+            }
+        } catch (Exception ignored) { }
+
+        if (raw.startsWith("[Sacks]")) parseSacks(message);
+    }
+
+    /** "[Sacks] +128 items" has the item list in its hover text. */
+    private static void parseSacks(Component message) {
+        List<Component> hovers = new ArrayList<>();
+        collectHover(message, hovers);
+        Pattern line = Pattern.compile("^\\+\\s*([\\d,]+)\\s+(.+)$");
+        for (Component h : hovers) {
+            for (String l : h.getString().split("\n")) {
+                Matcher m = line.matcher(l.trim());
+                if (!m.find()) continue;
+                try {
+                    long qty = Long.parseLong(m.group(1).replace(",", ""));
+                    String id = Prices.idForName(m.group(2));
+                    if (id != null) Profit.gain(id, qty);
+                } catch (NumberFormatException ignored) { }
+            }
+        }
+    }
+
+    private static void collectHover(Component c, List<Component> out) {
+        HoverEvent h = c.getStyle().getHoverEvent();
+        if (h instanceof HoverEvent.ShowText st) out.add(st.value());
+        for (Component s : c.getSiblings()) collectHover(s, out);
+    }
+
+    // ---------------- tick ----------------
+    /** Commands run while the chat screen is open, so open our screen on the next tick. */
+    public static void openNextTick(Supplier<Screen> s) {
+        pendingScreen = s;
+    }
+
+    public static void tick(Minecraft mc) {
+        ticks++;
+        if (pendingScreen != null) {
+            Supplier<Screen> s = pendingScreen;
+            pendingScreen = null;
+            mc.setScreen(s.get());
+        }
+        long now = System.currentTimeMillis();
+        Timers.tick(now);
+        Deployables.tick(now);
+        if (mc.player == null) return;
+
+        if (ticks % 20 == 0) {
+            checkArea(mc);
+            Profit.scanInventory(mc);
+            Prices.maybeRefresh();
+        }
+        if (ticks % 10 == 0) Deployables.scan(mc, now);
+        if (ticks % 1200 == 0) Profit.saveIfDirty();
+        if (shaftDue > 0 && ticks >= shaftDue) {
+            shaftDue = -1;
+            announceShaft(mc);
+        }
+    }
+
+    // ---------------- area ----------------
+    /** Reads "Area: ..." from the SkyBlock tab list (needs the Area tab widget enabled on Hypixel). */
+    private static void checkArea(Minecraft mc) {
+        ClientPacketListener conn = mc.getConnection();
+        if (conn == null) return;
+        String found = null;
+        for (PlayerInfo info : conn.getOnlinePlayers()) {
+            Component name = info.getTabListDisplayName();
+            if (name == null) continue;
+            String s = name.getString().trim();
+            if (s.regionMatches(true, 0, "Area:", 0, 5)) {
+                found = s.substring(5).trim();
+                break;
+            }
+        }
+        if (found == null || found.equals(area)) return;
+        area = found;
+        Config c = Config.get();
+        String lower = found.toLowerCase(Locale.ROOT);
+
+        if (c.hotmPopup) {
+            for (String t : c.hotmAreas) {
+                if (lower.contains(t.toLowerCase(Locale.ROOT))) {
+                    Announcer.show("\u00a76HOTM");
+                    break;
+                }
+            }
+        }
+        checkLoadout();
+        if (c.shaftPopup && lower.contains("mineshaft")) shaftDue = ticks + 60; // ~3s so entities have loaded
+    }
+
+    // ---------------- loadout ----------------
+    private static void checkLoadout() {
+        Config c = Config.get();
+        if (!c.loadoutWarning) return;
+        String l = area.toLowerCase(Locale.ROOT);
+        int need = -1;
+        if (l.contains("glacite tunnels")) need = c.tunnelsLoadout;
+        else if (l.contains("mineshaft")) need = c.shaftLoadout;
+        if (need < 0) return;
+        if (loadout == -1) Announcer.show("\u00a7eCheck loadout: use Loadout " + need);
+        else if (loadout != need) Announcer.show("\u00a7cWrong loadout! Use Loadout " + need);
+    }
+
+    // ---------------- mineshaft ----------------
+    private static void announceShaft(Minecraft mc) {
+        if (mc.level == null || mc.player == null) return;
+        int lapis = 0, tungsten = 0, umber = 0, vanguard = 0;
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (!(e instanceof ArmorStand as)) continue;
+            ItemStack head = as.getItemBySlot(EquipmentSlot.HEAD);
+            if (head.isEmpty()) continue;
+            String n = head.getHoverName().getString().toLowerCase(Locale.ROOT);
+            if (n.contains("lapis")) lapis++;
+            else if (n.contains("mineral") || n.contains("tungsten")) tungsten++;
+            else if (n.contains("yog") || n.contains("umber")) umber++;
+            else if (n.contains("vanguard")) vanguard++;
+        }
+        String type = sidebar(mc).stream()
+                .map(Trackers::clean)
+                .filter(s -> s.toLowerCase(Locale.ROOT).contains("shaft"))
+                .collect(Collectors.joining(" | "));
+        if (type.isEmpty()) type = area;
+
+        Announcer.show("\u00a7b" + type);
+        Announcer.show((lapis == 0 ? "\u00a7cNo " : "\u00a79") + "Lapis corpses: \u00a7f" + lapis, false);
+        mc.player.displayClientMessage(Component.literal("\u00a76[Mining Helper] \u00a7b" + type
+                + " \u00a77| \u00a79Lapis " + lapis + " \u00a77| Tungsten " + tungsten
+                + " | Umber " + umber + " | Vanguard " + vanguard), false);
+    }
+
+    private static String clean(String s) {
+        return s.replaceAll("[^\\x20-\\x7E]", "").trim();
+    }
+
+    private static List<String> sidebar(Minecraft mc) {
+        List<String> out = new ArrayList<>();
+        if (mc.level == null) return out;
+        Scoreboard sb = mc.level.getScoreboard();
+        Objective obj = sb.getDisplayObjective(DisplaySlot.SIDEBAR);
+        if (obj == null) return out;
+        for (PlayerScoreEntry e : sb.listPlayerScores(obj)) {
+            String owner = e.owner();
+            if (owner.startsWith("#")) continue;
+            PlayerTeam team = sb.getPlayersTeam(owner);
+            out.add(PlayerTeam.formatNameForTeam(team, Component.literal(owner)).getString());
+        }
+        return out;
+    }
+
+    private Trackers() { }
+}
