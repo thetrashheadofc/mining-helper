@@ -84,7 +84,7 @@ public final class Trackers {
         if (pendingScreen != null) {
             Supplier<Screen> s = pendingScreen;
             pendingScreen = null;
-            mc.setScreen(s.get());
+            mc.setScreenAndShow(s.get());
         }
         long now = System.currentTimeMillis();
         Timers.tick(now);
@@ -171,11 +171,9 @@ public final class Trackers {
 
         Announcer.show("\u00a7b" + type);
         Announcer.show((lapis == 0 ? "\u00a7cNo " : "\u00a79") + "Lapis corpses: \u00a7f" + lapis, false);
-             Announcer.show("\u00a76[Mining Helper] \u00a7b" + type
+        mc.player.displayClientMessage(Component.literal("\u00a76[Mining Helper] \u00a7b" + type
                 + " \u00a77| \u00a79Lapis " + lapis + " \u00a77| Tungsten " + tungsten
-                + " \u00a77| Umber " + umber + " \u00a77| Vanguard " + vanguard, false);
-
-
+                + " | Umber " + umber + " | Vanguard " + vanguard), false);
     }
 
     private static String clean(String s) {

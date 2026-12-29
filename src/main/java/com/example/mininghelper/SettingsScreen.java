@@ -93,7 +93,7 @@ public class SettingsScreen extends Screen {
             rebuildWidgets();
         }).bounds(width / 2 - 80, by, 70, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Edit HUD"),
-                b -> this.minecraft.setScreen(new HudEditScreen(this)))
+                b -> this.minecraft.setScreenAndShow(new HudEditScreen(this)))
                 .bounds(width / 2 - 5, by, 85, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose())
                 .bounds(width / 2 + 85, by, 70, 20).build());
@@ -109,6 +109,6 @@ public class SettingsScreen extends Screen {
     @Override
     public void onClose() {
         Config.save();
-        this.minecraft.setScreen(parent);
+        this.minecraft.setScreenAndShow(parent);
     }
 }
