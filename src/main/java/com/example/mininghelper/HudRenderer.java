@@ -10,7 +10,7 @@ import java.util.List;
 public final class HudRenderer {
     public static void render(GuiGraphicsExtractor g, DeltaTracker dt) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui) return;
+        if (mc.player == null) return;
         long now = System.currentTimeMillis();
         Config c = Config.get();
 

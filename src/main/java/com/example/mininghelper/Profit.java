@@ -55,7 +55,7 @@ public final class Profit {
             String id = skyblockId(s);
             if (id != null) now.merge(id, (long) s.getCount(), Long::sum);
         }
-        if (lastInv != null && mc.screen == null) {
+        if (lastInv != null && mc.gui.screen() == null) {
             for (Map.Entry<String, Long> e : now.entrySet()) {
                 long before = lastInv.getOrDefault(e.getKey(), 0L);
                 if (e.getValue() > before && Prices.isBazaarItem(e.getKey())) {

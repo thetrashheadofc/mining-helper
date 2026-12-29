@@ -171,9 +171,7 @@ public final class Trackers {
 
         Announcer.show("\u00a7b" + type);
         Announcer.show((lapis == 0 ? "\u00a7cNo " : "\u00a79") + "Lapis corpses: \u00a7f" + lapis, false);
-        mc.player.displayClientMessage(Component.literal("\u00a76[Mining Helper] \u00a7b" + type
-                + " \u00a77| \u00a79Lapis " + lapis + " \u00a77| Tungsten " + tungsten
-                + " | Umber " + umber + " | Vanguard " + vanguard), false);
+        Announcer.show("\u00a77Tungsten " + tungsten + " | Umber " + umber + " | Vanguard " + vanguard, false);
     }
 
     private static String clean(String s) {
