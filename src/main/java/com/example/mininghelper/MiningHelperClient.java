@@ -19,6 +19,7 @@ public class MiningHelperClient implements ClientModInitializer {
     public void onInitializeClient() {
         Config.load();
         Profit.load();
+        OreSounds.register();
 
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (!overlay) Trackers.onChat(message);

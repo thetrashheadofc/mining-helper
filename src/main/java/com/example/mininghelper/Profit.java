@@ -33,6 +33,22 @@ public final class Profit {
 
     private static Map<String, Long> lastInv;
 
+    // debug counters (/mh debug)
+    private static int sackMessages, sackGains, invGains;
+    private static final List<String> unresolved = new ArrayList<>();
+
+    public static void noteSackMessage() { sackMessages++; }
+    public static void noteSackGain() { sackGains++; }
+    public static void noteUnresolved(String name) {
+        if (unresolved.size() >= 6) unresolved.remove(0);
+        unresolved.add(name);
+    }
+
+    public static String debug() {
+        return "profit: sack msgs=" + sackMessages + " sack gains=" + sackGains + " inventory gains=" + invGains
+                + " session items=" + session.size() + " unresolved sack names=" + unresolved;
+    }
+
     // ---------- gains ----------
     public static void gain(String id, long qty) {
         if (qty <= 0 || id == null) return;
@@ -55,10 +71,11 @@ public final class Profit {
             String id = skyblockId(s);
             if (id != null) now.merge(id, (long) s.getCount(), Long::sum);
         }
-        if (lastInv != null && mc.gui.screen() == null) {
+        if (lastInv != null && mc.player.containerMenu == mc.player.inventoryMenu) {
             for (Map.Entry<String, Long> e : now.entrySet()) {
                 long before = lastInv.getOrDefault(e.getKey(), 0L);
                 if (e.getValue() > before && Prices.isBazaarItem(e.getKey())) {
+                    invGains++;
                     gain(e.getKey(), e.getValue() - before);
                 }
             }

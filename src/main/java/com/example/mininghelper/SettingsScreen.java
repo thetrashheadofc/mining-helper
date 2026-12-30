@@ -63,6 +63,9 @@ public class SettingsScreen extends Screen {
                 new Opt(() -> "Deployable timer: " + onOff(c.deployableTimer), () -> c.deployableTimer = !c.deployableTimer),
                 new Opt(() -> "Enchant chroma: " + onOff(c.enchantChroma), () -> c.enchantChroma = !c.enchantChroma),
                 new Opt(() -> "Wisp reminder (10s): " + onOff(c.wispReminder), () -> c.wispReminder = !c.wispReminder),
+                new Opt(() -> "SkyMall -20% cooldown: " + onOff(c.skymall), () -> c.skymall = !c.skymall),
+                new Opt(() -> "Gemstone break sound: " + onOff(c.gemSound), () -> c.gemSound = !c.gemSound),
+                new Opt(() -> "Ore break sound: " + onOff(c.oreSound), () -> c.oreSound = !c.oreSound),
 
                 sizeOpt("Ability size", Layout.ABILITY),
                 sizeOpt("Timers size", Layout.TIMERS),

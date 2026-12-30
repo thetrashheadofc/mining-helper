@@ -37,6 +37,9 @@ public final class Config {
     public boolean showFuelText = true;
     public boolean showFuelBar = true;
     public boolean wispReminder = true;
+    public boolean skymall = false;           // SkyMall perk: -20% pickaxe ability cooldown today
+    public boolean gemSound = true;
+    public boolean oreSound = true;
     public boolean shaftPopup = true;
     public boolean loadoutWarning = true;
     public boolean deployableTimer = true;
@@ -82,11 +85,15 @@ public final class Config {
         if (inst.deployables == null) inst.deployables = new ArrayList<>(List.of("Will-o'-wisp"));
         if (inst.scales == null) inst.scales = new HashMap<>();
         if (inst.learnedCooldowns == null) inst.learnedCooldowns = new HashMap<>();
+        if (inst.configVersion < 3) {
+            inst.learnedCooldowns.clear(); // old values could be wrong; they are re-measured now
+        }
         if (inst.configVersion < 2) {
             inst.loadoutPattern = DEFAULT_LOADOUT;
             inst.deployables.removeIf(d -> d.equalsIgnoreCase("Glacite Lantern"));
             inst.configVersion = 2;
         }
+        inst.configVersion = 3;
         if (inst.profitRows <= 0) inst.profitRows = 10;
         if (inst.abilityName == null) inst.abilityName = "Mining Speed Boost";
         if (inst.rollingMinerPattern == null) inst.rollingMinerPattern = "(?i)rolling miner granted you double drops";

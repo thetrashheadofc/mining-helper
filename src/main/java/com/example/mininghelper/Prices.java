@@ -25,6 +25,11 @@ public final class Prices {
     private static volatile Map<String, String[]> info = Map.of();   // id -> {name, tier}
     private static volatile long lastFetch;
     private static volatile boolean fetching;
+    private static volatile String lastStatus = "not fetched yet";
+
+    public static String debug() {
+        return "prices: " + prices.size() + " bazaar items, " + nameToId.size() + " names, " + lastStatus;
+    }
 
     public static boolean ready() { return !prices.isEmpty(); }
 
@@ -75,13 +80,13 @@ public final class Prices {
         lastFetch = now;
         HttpClient c = HttpClient.newHttpClient();
         c.sendAsync(req(BAZAAR), HttpResponse.BodyHandlers.ofString())
-                .thenAccept(r -> { if (r.statusCode() == 200) parseBazaar(r.body()); })
+                .thenAccept(r -> { lastStatus = "bazaar HTTP " + r.statusCode(); if (r.statusCode() == 200) parseBazaar(r.body()); })
                 .thenCompose(v -> {
                     if (!nameToId.isEmpty() || prices.isEmpty()) return CompletableFuture.<Void>completedFuture(null);
                     return c.sendAsync(req(ITEMS), HttpResponse.BodyHandlers.ofString())
                             .thenAccept(r -> { if (r.statusCode() == 200) parseItems(r.body()); });
                 })
-                .whenComplete((v, t) -> fetching = false);
+                .whenComplete((v, t) -> { fetching = false; if (t != null) lastStatus = "error: " + t; });
     }
 
     private static HttpRequest req(String url) {

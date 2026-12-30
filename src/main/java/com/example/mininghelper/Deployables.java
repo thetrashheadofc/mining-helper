@@ -17,9 +17,15 @@ import java.util.regex.Pattern;
  * Starts when the orb's name hologram is seen, or manually with /mh deploy.
  */
 public final class Deployables {
+    /** A Will-o'-wisp only helps within this many blocks. */
+    public static final double RANGE = 30.0;
+
     private static final class D {
         String label;
         long end;
+        double dist = 999;
+        long seen;
+        boolean manual; // started with /mh deploy: assume in range
     }
 
     private static final Map<String, D> ACTIVE = new HashMap<>();
@@ -36,6 +42,7 @@ public final class Deployables {
     public static void scan(Minecraft mc, long now) {
         if (mc.level == null || !Config.get().deployableTimer) return;
         List<String> labels = Config.get().deployables;
+        for (D old : ACTIVE.values()) old.dist = 999; // re-measured below
         for (Entity e : mc.level.entitiesForRendering()) {
             if (!(e instanceof ArmorStand) || e.getCustomName() == null) continue;
             String raw = e.getCustomName().getString();
@@ -44,6 +51,7 @@ public final class Deployables {
                 if (!n.contains(norm(label))) continue;
                 String key = norm(label);
                 long remaining = parseRemaining(raw);
+                double dist = e.distanceTo(mc.player);
                 D d = ACTIVE.get(key);
                 if (d == null) {
                     if (now < COOLDOWN.getOrDefault(key, 0L)) continue;
@@ -54,6 +62,8 @@ public final class Deployables {
                 } else if (remaining > 0 && Math.abs((now + remaining) - d.end) > 5000) {
                     d.end = now + remaining;
                 }
+                d.dist = Math.min(d.dist, dist);
+                d.seen = now;
             }
         }
     }
@@ -76,6 +86,9 @@ public final class Deployables {
                 D d = new D();
                 d.label = label;
                 d.end = System.currentTimeMillis() + Config.get().deployableSeconds * 1000L;
+                d.dist = 0;
+                d.manual = true;
+                d.seen = System.currentTimeMillis();
                 ACTIVE.put(norm(label), d);
                 return label;
             }
@@ -93,6 +106,14 @@ public final class Deployables {
         return !ACTIVE.isEmpty();
     }
 
+    /** True if a tracked deployable is within RANGE blocks of you right now. */
+    public static boolean inRange(long now) {
+        for (D d : ACTIVE.values()) {
+            if (d.manual || (now - d.seen < 3500 && d.dist <= RANGE)) return true;
+        }
+        return false;
+    }
+
     public static void tick(long now) {
         if (ACTIVE.isEmpty()) return;
         for (Map.Entry<String, D> e : new ArrayList<>(ACTIVE.entrySet())) {
@@ -108,7 +129,9 @@ public final class Deployables {
         List<String> out = new ArrayList<>();
         if (!Config.get().deployableTimer) return out;
         for (D d : ACTIVE.values()) {
-            out.add("\u00a7b\u00a7l" + d.label + " \u00a78\u00bb " + Timers.timeColor(d.end - now) + Timers.fmt(d.end - now));
+            boolean near = d.manual || (now - d.seen < 3500 && d.dist <= RANGE);
+            out.add("\u00a7b\u00a7l" + d.label + " \u00a78\u00bb " + Timers.timeColor(d.end - now) + Timers.fmt(d.end - now)
+                    + (near ? "" : " \u00a77(out of range)"));
         }
         return out;
     }

@@ -16,7 +16,9 @@ import net.minecraft.world.scores.PlayerScoreEntry;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
@@ -33,15 +35,39 @@ public final class Trackers {
     private static long wispDue = -1;
     private static Supplier<Screen> pendingScreen;
     private static Object lastLevel;
+    private static long mayhemUntil = -1;       // ticks: listen for the Mineshaft Mayhem buff message
+    private static String mayhemText = "";
+    private static boolean inShaft;
+    private static final Deque<String> RECENT = new ArrayDeque<>();
+    private static final Pattern PLAYER_CHAT = Pattern.compile("^(\\[[^\\]]+\\]\\s*)*[A-Za-z0-9_]{3,16}:\\s");
 
     // ---------------- chat ----------------
     public static void onChat(Component message) {
         String raw = message.getString();
+        boolean playerChat = PLAYER_CHAT.matcher(raw).find() || raw.contains(" > ")
+                || raw.startsWith("From ") || raw.startsWith("To ");
+        if (!playerChat) {
+            RECENT.addLast(raw);
+            if (RECENT.size() > 40) RECENT.removeFirst();
+        }
         AbilityTracker.onChat(raw);
         Powder.onChat(raw);
 
-        // Player chat always has "Name: text", so skip anything with a colon (nobody can fake a loadout switch).
-        if (!raw.contains(":")) {
+        // Mineshaft Mayhem: a random buff is announced when you enter a shaft
+        if (!playerChat && mayhemUntil > 0 && ticks <= mayhemUntil) {
+            String low = raw.toLowerCase(Locale.ROOT);
+            if (low.contains("mayhem") || low.contains("buff")) {
+                mayhemText = clean(raw);
+                Announcer.corner("\u00a7dMineshaft Mayhem: \u00a7f" + mayhemText, false);
+                if (low.contains("cooldown")) {
+                    Matcher pm = Pattern.compile("(\\d+)\\s*%").matcher(raw);
+                    AbilityTracker.setMayhemCooldown(pm.find() ? Integer.parseInt(pm.group(1)) / 100.0 : 0.25);
+                }
+            }
+        }
+
+        // Skip real player chat so nobody can fake a loadout switch.
+        if (!playerChat) {
             try {
                 Matcher m = Pattern.compile(Config.get().loadoutPattern).matcher(raw);
                 if (m.find()) {
@@ -56,18 +82,38 @@ public final class Trackers {
 
     /** "[Sacks] +128 items" has the item list in its hover text. */
     private static void parseSacks(Component message) {
+        Profit.noteSackMessage();
         List<Component> hovers = new ArrayList<>();
         collectHover(message, hovers);
-        Pattern line = Pattern.compile("^\\+\\s*([\\d,]+)\\s+(.+)$");
+        Pattern plus = Pattern.compile("^\\+\\s*([\\d,]+)\\s+(.+)$");
+        Pattern colon = Pattern.compile("^(.+?):\\s*\\+([\\d,]+)$");
         for (Component h : hovers) {
             for (String l : h.getString().split("\n")) {
-                Matcher m = line.matcher(l.trim());
-                if (!m.find()) continue;
+                l = l.trim();
+                String name = null;
+                long qty = 0;
                 try {
-                    long qty = Long.parseLong(m.group(1).replace(",", ""));
-                    String id = Prices.idForName(m.group(2));
-                    if (id != null) Profit.gain(id, qty);
-                } catch (NumberFormatException ignored) { }
+                    Matcher m = plus.matcher(l);
+                    if (m.find()) {
+                        qty = Long.parseLong(m.group(1).replace(",", ""));
+                        name = m.group(2);
+                    } else {
+                        Matcher m2 = colon.matcher(l);
+                        if (m2.find()) {
+                            name = m2.group(1);
+                            qty = Long.parseLong(m2.group(2).replace(",", ""));
+                        }
+                    }
+                } catch (NumberFormatException ex) { continue; }
+                if (name == null) continue;
+                name = name.replaceAll("\\s*\\(.*\\)\\s*$", "").trim();
+                String id = Prices.idForName(name);
+                if (id != null) {
+                    Profit.noteSackGain();
+                    Profit.gain(id, qty);
+                } else {
+                    Profit.noteUnresolved(name);
+                }
             }
         }
     }
@@ -99,6 +145,7 @@ public final class Trackers {
         long now = System.currentTimeMillis();
         Timers.tick(now);
         Deployables.tick(now);
+        OreSounds.tick(mc);
         if (mc.player == null) return;
 
         // joined a new server / instance: everything placed is gone
@@ -123,13 +170,16 @@ public final class Trackers {
         }
         if (wispDue > 0 && ticks >= wispDue) {
             wispDue = -1;
-            if (Config.get().wispReminder && !Deployables.hasActive()) {
+            if (Config.get().wispReminder && !Deployables.inRange(System.currentTimeMillis())) {
                 Announcer.show("\u00a7bPlace your Will-o'-wisp!");
             }
         }
     }
 
     private static void newInstance() {
+        if (inShaft) { inShaft = false; AbilityTracker.onLeaveShaft(); }
+        mayhemUntil = -1;
+        mayhemText = "";
         area = "";
         shaftDue = -1;
         wispDue = -1;
@@ -184,9 +234,19 @@ public final class Trackers {
             }
         }
         checkLoadout();
-        if (lower.contains("mineshaft")) {
+        boolean nowShaft = lower.contains("mineshaft");
+        if (nowShaft) {
+            if (!inShaft) {
+                inShaft = true;
+                AbilityTracker.onEnterShaft();
+                mayhemUntil = ticks + 400;               // listen ~20s for the Mayhem buff
+                mayhemText = "";
+            }
             if (c.shaftPopup) shaftDue = ticks + 60;     // ~3s so entities have loaded
             if (c.wispReminder) wispDue = ticks + 200;   // 10s into the shaft
+        } else if (inShaft) {
+            inShaft = false;
+            AbilityTracker.onLeaveShaft();
         }
     }
 
@@ -217,15 +277,27 @@ public final class Trackers {
             else if (n.contains("yog") || n.contains("umber")) umber++;
             else if (n.contains("vanguard")) vanguard++;
         }
-        String type = sidebar(mc).stream()
-                .map(Trackers::clean)
-                .filter(s -> s.toLowerCase(Locale.ROOT).contains("shaft"))
-                .collect(Collectors.joining(" | "));
-        if (type.isEmpty()) type = area;
-
-        Announcer.show("\u00a7b" + type);
-        Announcer.show((lapis == 0 ? "\u00a7cNo " : "\u00a79") + "Lapis corpses: \u00a7f" + lapis, false);
+        Announcer.show((lapis == 0 ? "\u00a7cNo " : "\u00a79") + "Lapis corpses: \u00a7f" + lapis);
         Announcer.show("\u00a77Tungsten " + tungsten + " | Umber " + umber + " | Vanguard " + vanguard, false);
+
+        if (mayhemText.isEmpty()) {
+            ClientPacketListener conn = mc.getConnection();
+            List<String> lines = new ArrayList<>(sidebar(mc));
+            if (conn != null) {
+                for (PlayerInfo info : conn.getOnlinePlayers()) {
+                    Component n = info.getTabListDisplayName();
+                    if (n != null) lines.add(n.getString());
+                }
+            }
+            for (String l : lines) {
+                String cl = clean(l);
+                if (cl.toLowerCase(Locale.ROOT).contains("mayhem")) {
+                    mayhemText = cl;
+                    Announcer.corner("\u00a7dMineshaft Mayhem: \u00a7f" + cl, false);
+                    break;
+                }
+            }
+        }
     }
 
     private static String clean(String s) {
@@ -252,7 +324,16 @@ public final class Trackers {
         List<String> out = new ArrayList<>();
         out.add("area=" + (area.isEmpty() ? "(none detected)" : area) + "  loadout=" + (loadout == -1 ? "unknown" : loadout));
         out.add(AbilityTracker.debug());
-        out.add("prices loaded=" + Prices.ready() + "  deployables tracked=" + Deployables.hasActive());
+        out.add("prices loaded=" + Prices.ready() + "  deployables tracked=" + Deployables.hasActive()
+                + "  wisp in range=" + Deployables.inRange(System.currentTimeMillis()));
+        out.add(Prices.debug());
+        out.add(Profit.debug());
+        out.add("mayhem=" + (mayhemText.isEmpty() ? "(nothing captured)" : mayhemText));
+        for (String r : RECENT) {
+            String low = r.toLowerCase(Locale.ROOT);
+            if (low.contains("loadout") || low.contains("mayhem") || low.contains("buff") || low.contains("hotm")
+                    || low.contains("heart of the mountain")) out.add("chat: " + clean(r));
+        }
         String det = mc.player == null ? "n/a" : String.valueOf(detectArea(mc));
         out.add("detectArea()=" + det);
         for (String s : sidebar(mc)) out.add("sidebar: " + clean(s));

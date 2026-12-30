@@ -9,29 +9,57 @@ import net.minecraft.world.item.component.ItemLore;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
- * Tracks whichever pickaxe ability you have (read from the held pickaxe/drill, and from the
+ * Tracks whichever pickaxe ability you have (read from the held pickaxe/drill and from the
  * "You used your X Pickaxe Ability!" message), plus the Armadillo's Rolling Miner. Display only.
- * Cooldowns are measured in game (used -> "is now available"), so shard reductions are included.
+ *
+ * Cooldown = base cooldown x (1 - reductions). The base is measured in game (used -> "is now available")
+ * and divided by the reductions that were active at the time, so the SkyMall (-20%) and
+ * Mineshaft Mayhem (-25%) perks can come and go without confusing it.
  */
 public final class AbilityTracker {
-    private static final class St { long activeUntil, cooldownUntil, usedAt; }
+    private static final class St {
+        long activeUntil, cooldownUntil, usedAt;
+        double multAtUse = 1.0;
+    }
 
     private static final Map<String, St> STATES = new HashMap<>();
     private static final Map<String, Integer> LORE_COOLDOWN = new HashMap<>();
     private static String current;
     private static long rollingUntil;
+    private static double mayhemReduction = 0; // 0.25 while the Mineshaft Mayhem cooldown buff is active
 
     private static final Pattern USED = Pattern.compile("You used your (.+?) Pickaxe Ability", Pattern.CASE_INSENSITIVE);
     private static final Pattern READY = Pattern.compile("^(.+?) is now available", Pattern.CASE_INSENSITIVE);
     private static final Pattern LORE_ABILITY = Pattern.compile("Pickaxe Ability:\\s*(.+?)\\s+RIGHT CLICK", Pattern.CASE_INSENSITIVE);
     private static final Pattern LORE_CD = Pattern.compile("Cooldown:\\s*(\\d+)\\s*s", Pattern.CASE_INSENSITIVE);
+
+    /** 1.0 = no reduction. SkyMall -20% and Mineshaft Mayhem -25% add up. */
+    public static double reductionMult() {
+        double r = (Config.get().skymall ? 0.20 : 0.0) + mayhemReduction;
+        return Math.max(0.1, 1.0 - r);
+    }
+
+    public static void setMayhemCooldown(double reduction) {
+        mayhemReduction = reduction;
+    }
+
+    /** Hypixel sets the pickaxe ability cooldown to zero when you enter a Glacite Mineshaft. */
+    public static void onEnterShaft() {
+        for (St st : STATES.values()) {
+            st.cooldownUntil = 0;
+            st.usedAt = 0; // that cooldown was cut short, so don't learn from it
+        }
+    }
+
+    public static void onLeaveShaft() {
+        mayhemReduction = 0;
+    }
 
     public static void onChat(String raw) {
         Config c = Config.get();
@@ -42,7 +70,8 @@ public final class AbilityTracker {
             String name = used.group(1).trim();
             St st = STATES.computeIfAbsent(name, k -> new St());
             st.usedAt = now;
-            st.cooldownUntil = now + cooldownSeconds(name) * 1000L;
+            st.multAtUse = reductionMult();
+            st.cooldownUntil = now + cooldownMillis(name);
             st.activeUntil = name.equalsIgnoreCase("Mining Speed Boost")
                     ? now + (c.omelette ? 20_000L : 15_000L) : 0;
             current = name;
@@ -55,8 +84,10 @@ public final class AbilityTracker {
                     St st = e.getValue();
                     if (st.usedAt > 0) {
                         long secs = Math.round((now - st.usedAt) / 1000.0);
-                        if (secs >= 5 && secs <= 600) {
-                            c.learnedCooldowns.put(e.getKey(), (int) secs);
+                        Integer lore = LORE_COOLDOWN.get(e.getKey());
+                        boolean plausible = secs >= 20 && (lore == null || secs >= lore * 0.3);
+                        if (plausible) {
+                            c.learnedCooldowns.put(e.getKey(), (int) Math.round(secs / st.multAtUse));
                             Config.save();
                         }
                         st.usedAt = 0;
@@ -73,13 +104,12 @@ public final class AbilityTracker {
         } catch (PatternSyntaxException ignored) { }
     }
 
-    private static int cooldownSeconds(String name) {
+    private static long cooldownMillis(String name) {
         Config c = Config.get();
         Integer learned = c.learnedCooldowns.get(name);
-        if (learned != null) return learned;
         Integer lore = LORE_COOLDOWN.get(name);
-        if (lore != null) return lore;
-        return c.abilityCooldownSeconds;
+        double base = learned != null ? learned : lore != null ? lore : c.abilityCooldownSeconds;
+        return Math.round(base * reductionMult() * 1000.0);
     }
 
     /** Looks at the held item: if it has a Pickaxe Ability, that is the ability to show. */
@@ -132,7 +162,8 @@ public final class AbilityTracker {
 
     public static String debug() {
         return "ability=" + (current == null ? "none yet" : current)
-                + " learned=" + Config.get().learnedCooldowns + " lore=" + LORE_COOLDOWN;
+                + " base cooldowns=" + Config.get().learnedCooldowns + " lore=" + LORE_COOLDOWN
+                + " reduction mult=" + String.format(java.util.Locale.US, "%.2f", reductionMult());
     }
 
     private static String secs(long ms) {
