@@ -66,6 +66,8 @@ public final class Profit {
         lastInv = now;
     }
 
+    public static void resetBaseline() { lastInv = null; }
+
     public static String skyblockId(ItemStack s) {
         if (s == null || s.isEmpty()) return null;
         CustomData cd = s.get(DataComponents.CUSTOM_DATA);
@@ -83,23 +85,42 @@ public final class Profit {
         return sum;
     }
 
-    public static List<String> lines(long now) {
+    /** Rows for the profit panel: {left, right}. */
+    public static List<String[]> rows(long now) {
         Config c = Config.get();
-        List<String> out = new ArrayList<>();
-        String mode = c.profitInstasell ? "Instasell" : "Sell Offer";
-        double v = value(c.profitTotal ? total : session);
-        out.add("\u00a76Profit \u00a77(" + (c.profitTotal ? "Total" : "Session") + ", " + mode + "): \u00a7a" + Fmt.compact(v));
+        boolean insta = c.profitInstasell;
+        Map<String, Long> m = c.profitTotal ? total : session;
+        List<Map.Entry<String, Long>> items = new ArrayList<>(m.entrySet());
+        items.sort((a, b) -> Double.compare(
+                b.getValue() * Prices.price(b.getKey(), insta),
+                a.getValue() * Prices.price(a.getKey(), insta)));
+
+        List<String[]> out = new ArrayList<>();
+        out.add(new String[]{"\u00a7e\u00a7lMining Profit", ""});
+        int shown = 0, more = 0;
+        for (Map.Entry<String, Long> e : items) {
+            double v = e.getValue() * Prices.price(e.getKey(), insta);
+            if (v <= 0) continue;
+            if (shown >= c.profitRows) { more++; continue; }
+            out.add(new String[]{Prices.tierColor(e.getKey()) + Prices.displayName(e.getKey())
+                    + " \u00a77x" + Fmt.full(e.getValue()), "\u00a76" + Fmt.lower(v)});
+            shown++;
+        }
+        if (more > 0) out.add(new String[]{"\u00a77" + more + " more...", ""});
+        out.add(new String[]{"", ""});
+
+        double totalValue = value(m);
         double hours = Math.max((now - sessionStart) / 3_600_000.0, 1.0 / 60);
-        out.add("\u00a76Per hour: \u00a7a" + Fmt.compact(value(session) / hours));
+        out.add(new String[]{"\u00a77Total Profit", (totalValue >= 0 ? "\u00a7a+" : "\u00a7c") + Fmt.lower(totalValue)});
+        out.add(new String[]{"\u00a77Profit/h", "\u00a7a+" + Fmt.lower(value(session) / hours)});
+        out.add(new String[]{"\u00a77Uptime", "\u00a7f" + Fmt.duration(now - sessionStart)});
         if (windowActive) {
             double wh = Math.max((now - windowStart) / 3_600_000.0, 1.0 / 3600);
             double wv = value(window);
-            out.add("\u00a76Timed \u00a77(" + Timers.fmt(now - windowStart) + "): \u00a7a" + Fmt.compact(wv)
-                    + " \u00a77(" + Fmt.compact(wv / wh) + "/h)");
+            out.add(new String[]{"\u00a77Timed \u00a78(" + Timers.fmt(now - windowStart) + ")",
+                    "\u00a7a+" + Fmt.lower(wv) + " \u00a77(" + Fmt.lower(wv / wh) + "/h)"});
         }
-        long glossy = session.getOrDefault(GLOSSY, 0L);
-        if (glossy > 0) out.add("\u00a76Glossy Gemstone: \u00a7d" + glossy);
-        if (!Prices.ready()) out.add("\u00a77loading prices...");
+        if (!Prices.ready()) out.add(new String[]{"\u00a77loading prices...", ""});
         return out;
     }
 

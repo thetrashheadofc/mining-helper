@@ -1,26 +1,69 @@
 package com.example.mininghelper;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemLore;
+
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
-/** Mining ability (15s, or 20s with the omelette) and the Armadillo's Rolling Miner. Display only. */
+/**
+ * Tracks whichever pickaxe ability you have (read from the held pickaxe/drill, and from the
+ * "You used your X Pickaxe Ability!" message), plus the Armadillo's Rolling Miner. Display only.
+ * Cooldowns are measured in game (used -> "is now available"), so shard reductions are included.
+ */
 public final class AbilityTracker {
-    private static long activeUntil, cooldownUntil, rollingUntil;
+    private static final class St { long activeUntil, cooldownUntil, usedAt; }
+
+    private static final Map<String, St> STATES = new HashMap<>();
+    private static final Map<String, Integer> LORE_COOLDOWN = new HashMap<>();
+    private static String current;
+    private static long rollingUntil;
+
+    private static final Pattern USED = Pattern.compile("You used your (.+?) Pickaxe Ability", Pattern.CASE_INSENSITIVE);
+    private static final Pattern READY = Pattern.compile("^(.+?) is now available", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LORE_ABILITY = Pattern.compile("Pickaxe Ability:\\s*(.+?)\\s+RIGHT CLICK", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LORE_CD = Pattern.compile("Cooldown:\\s*(\\d+)\\s*s", Pattern.CASE_INSENSITIVE);
 
     public static void onChat(String raw) {
         Config c = Config.get();
         long now = System.currentTimeMillis();
-        String lower = raw.toLowerCase(Locale.ROOT);
-        String name = c.abilityName.toLowerCase(Locale.ROOT);
 
-        if (lower.contains("you used your " + name)) {
-            activeUntil = now + (c.omelette ? 20_000L : 15_000L);
-            cooldownUntil = now + c.abilityCooldownSeconds * 1000L;
-        } else if (lower.contains(name + " is now available")) {
-            cooldownUntil = 0;
+        Matcher used = USED.matcher(raw);
+        if (used.find()) {
+            String name = used.group(1).trim();
+            St st = STATES.computeIfAbsent(name, k -> new St());
+            st.usedAt = now;
+            st.cooldownUntil = now + cooldownSeconds(name) * 1000L;
+            st.activeUntil = name.equalsIgnoreCase("Mining Speed Boost")
+                    ? now + (c.omelette ? 20_000L : 15_000L) : 0;
+            current = name;
+        } else {
+            Matcher ready = READY.matcher(raw.trim());
+            if (ready.find()) {
+                String said = ready.group(1).trim();
+                for (Map.Entry<String, St> e : STATES.entrySet()) {
+                    if (!e.getKey().equalsIgnoreCase(said)) continue;
+                    St st = e.getValue();
+                    if (st.usedAt > 0) {
+                        long secs = Math.round((now - st.usedAt) / 1000.0);
+                        if (secs >= 5 && secs <= 600) {
+                            c.learnedCooldowns.put(e.getKey(), (int) secs);
+                            Config.save();
+                        }
+                        st.usedAt = 0;
+                    }
+                    st.cooldownUntil = 0;
+                }
+            }
         }
 
         try {
@@ -30,16 +73,51 @@ public final class AbilityTracker {
         } catch (PatternSyntaxException ignored) { }
     }
 
+    private static int cooldownSeconds(String name) {
+        Config c = Config.get();
+        Integer learned = c.learnedCooldowns.get(name);
+        if (learned != null) return learned;
+        Integer lore = LORE_COOLDOWN.get(name);
+        if (lore != null) return lore;
+        return c.abilityCooldownSeconds;
+    }
+
+    /** Looks at the held item: if it has a Pickaxe Ability, that is the ability to show. */
+    public static void updateHeld(Minecraft mc) {
+        if (mc.player == null) return;
+        ItemStack stack = mc.player.getMainHandItem();
+        if (stack == null || stack.isEmpty()) return;
+        ItemLore lore = stack.get(DataComponents.LORE);
+        if (lore == null) return;
+        String name = null;
+        Integer cd = null;
+        for (Component line : lore.lines()) {
+            String s = line.getString();
+            Matcher m = LORE_ABILITY.matcher(s);
+            if (m.find()) { name = m.group(1).trim(); continue; }
+            if (name != null && cd == null) {
+                Matcher k = LORE_CD.matcher(s);
+                if (k.find()) cd = Integer.parseInt(k.group(1));
+            }
+        }
+        if (name != null) {
+            current = name;
+            if (cd != null) LORE_COOLDOWN.put(name, cd);
+        }
+    }
+
     public static List<String> lines(long now) {
         Config c = Config.get();
         List<String> out = new ArrayList<>();
         if (c.showAbility) {
-            if (now < activeUntil) {
-                out.add("\u00a76" + c.abilityName + ": \u00a7bActive \u00a7c" + secs(activeUntil - now));
-            } else if (now < cooldownUntil) {
-                out.add("\u00a76" + c.abilityName + ": \u00a7c" + secs(cooldownUntil - now));
+            String name = current != null ? current : c.abilityName;
+            St st = STATES.get(name);
+            if (st != null && now < st.activeUntil) {
+                out.add("\u00a76" + name + ": \u00a7a" + secs(st.activeUntil - now));
+            } else if (st != null && now < st.cooldownUntil) {
+                out.add("\u00a76" + name + ": \u00a7c" + secs(st.cooldownUntil - now));
             } else {
-                out.add("\u00a76" + c.abilityName + ": \u00a7a\u2714 Ready");
+                out.add("\u00a76" + name + ": \u00a7a\u2714 Ready");
             }
         }
         if (c.showRollingMiner) {
@@ -50,6 +128,11 @@ public final class AbilityTracker {
             }
         }
         return out;
+    }
+
+    public static String debug() {
+        return "ability=" + (current == null ? "none yet" : current)
+                + " learned=" + Config.get().learnedCooldowns + " lore=" + LORE_COOLDOWN;
     }
 
     private static String secs(long ms) {

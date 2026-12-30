@@ -25,6 +25,11 @@ public class SettingsScreen extends Screen {
 
     private static String onOff(boolean v) { return v ? "\u00a7aON" : "\u00a7cOFF"; }
 
+    private static Opt sizeOpt(String name, Layout.El el) {
+        return new Opt(() -> name + ": " + String.format(java.util.Locale.US, "%.2fx", Layout.scale(el)),
+                () -> Layout.cycleScale(el));
+    }
+
     private List<Opt> options() {
         Config c = Config.get();
         return List.of(
@@ -51,11 +56,19 @@ public class SettingsScreen extends Screen {
                 new Opt(() -> "  Mithril row: " + onOff(c.powderMithril), () -> c.powderMithril = !c.powderMithril),
                 new Opt(() -> "  Gemstone row: " + onOff(c.powderGemstone), () -> c.powderGemstone = !c.powderGemstone),
                 new Opt(() -> "  Glacite row: " + onOff(c.powderGlacite), () -> c.powderGlacite = !c.powderGlacite),
-                new Opt(() -> "Drill fuel bar: " + onOff(c.showFuel), () -> c.showFuel = !c.showFuel),
+                new Opt(() -> "Fuel text (top): " + onOff(c.showFuelText), () -> c.showFuelText = !c.showFuelText),
+                new Opt(() -> "Fuel bar (GUI): " + onOff(c.showFuelBar), () -> c.showFuelBar = !c.showFuelBar),
                 new Opt(() -> "Mineshaft popup: " + onOff(c.shaftPopup), () -> c.shaftPopup = !c.shaftPopup),
                 new Opt(() -> "Loadout warning: " + onOff(c.loadoutWarning), () -> c.loadoutWarning = !c.loadoutWarning),
                 new Opt(() -> "Deployable timer: " + onOff(c.deployableTimer), () -> c.deployableTimer = !c.deployableTimer),
-                new Opt(() -> "Enchant chroma: " + onOff(c.enchantChroma), () -> c.enchantChroma = !c.enchantChroma)
+                new Opt(() -> "Enchant chroma: " + onOff(c.enchantChroma), () -> c.enchantChroma = !c.enchantChroma),
+                new Opt(() -> "Wisp reminder (10s): " + onOff(c.wispReminder), () -> c.wispReminder = !c.wispReminder),
+
+                sizeOpt("Ability size", Layout.ABILITY),
+                sizeOpt("Timers size", Layout.TIMERS),
+                sizeOpt("Profit size", Layout.PROFIT),
+                sizeOpt("Powder size", Layout.POWDER),
+                sizeOpt("Fuel size", Layout.FUEL)
         );
     }
 

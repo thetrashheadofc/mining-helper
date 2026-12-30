@@ -15,7 +15,22 @@ public final class Commands {
 
     public static void register(CommandDispatcher<FabricClientCommandSource> d) {
         d.register(ClientCommands.literal(ROOT)
-                .executes(c -> help(c))
+                .executes(c -> {
+                    Trackers.openNextTick(() -> new SettingsScreen(null));
+                    return 1;
+                })
+                .then(ClientCommands.literal("help").executes(c -> help(c)))
+                .then(ClientCommands.literal("debug").executes(c -> {
+                    for (String s : Trackers.debug(net.minecraft.client.Minecraft.getInstance())) say(c, s);
+                    return 1;
+                }))
+                .then(ClientCommands.literal("loadout")
+                        .then(ClientCommands.argument("number", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 12))
+                                .executes(c -> {
+                                    int n = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(c, "number");
+                                    Trackers.setLoadout(n);
+                                    return say(c, "Loadout set to " + n + ".");
+                                })))
                 .then(ClientCommands.literal("timer")
                         .then(ClientCommands.literal("stop").executes(c -> {
                             Timers.clearTimers();
@@ -49,7 +64,7 @@ public final class Commands {
                                 })))
                 .then(ClientCommands.literal("profit")
                         .executes(c -> {
-                            for (String s : Profit.lines(System.currentTimeMillis())) say(c, s);
+                            for (String[] r : Profit.rows(System.currentTimeMillis())) say(c, (r[0] + " " + r[1]).trim());
                             return 1;
                         })
                         .then(ClientCommands.literal("start").executes(c -> {
@@ -100,7 +115,7 @@ public final class Commands {
         say(c, "/mh stopwatch <start | stop | reset>");
         say(c, "/mh alarm <HH:mm>  |  /mh alarm remove");
         say(c, "/mh profit [start | stop | reset]  |  /mh powder reset");
-        say(c, "/mh deploy <glacite lantern | will-o-wisp>");
+        say(c, "/mh deploy will-o-wisp  |  /mh loadout <n>  |  /mh debug");
         say(c, "/mh list  |  /mh hud  |  /mh settings");
         return 1;
     }

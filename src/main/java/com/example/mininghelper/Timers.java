@@ -66,12 +66,23 @@ public final class Timers {
 
     public static List<String> lines(long now) {
         List<String> out = new ArrayList<>();
-        for (Timer t : TIMERS) out.add("\u00a76Timer " + t.id() + ": \u00a7f" + fmt(t.end() - now));
-        if (swRunning || swAccum > 0) {
-            out.add("\u00a76Stopwatch: \u00a7f" + fmt(swElapsed(now)) + (swRunning ? "" : " \u00a77(paused)"));
+        for (Timer t : TIMERS) {
+            out.add("\u00a7e\u00a7lTimer \u00a77#" + t.id() + " \u00a78\u00bb " + timeColor(t.end() - now) + fmt(t.end() - now));
         }
-        for (Alarm a : ALARMS) out.add("\u00a76Alarm " + a.label() + ": \u00a7f" + fmt(a.at() - now));
+        if (swRunning || swAccum > 0) {
+            out.add("\u00a7b\u00a7lStopwatch \u00a78\u00bb \u00a7f" + fmt(swElapsed(now)) + (swRunning ? "" : " \u00a77(paused)"));
+        }
+        for (Alarm a : ALARMS) {
+            out.add("\u00a7d\u00a7lAlarm \u00a77" + a.label() + " \u00a78\u00bb \u00a7f" + fmt(a.at() - now));
+        }
         return out;
+    }
+
+    /** green when plenty left, yellow when low, red when almost done. */
+    public static String timeColor(long remainingMs) {
+        if (remainingMs > 60_000) return "\u00a7a";
+        if (remainingMs > 15_000) return "\u00a7e";
+        return "\u00a7c";
     }
 
     public static boolean isEmpty() {

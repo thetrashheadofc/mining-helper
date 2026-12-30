@@ -34,5 +34,21 @@ public final class Layout {
         Config.get().positions.put(e.id, new int[]{x, y});
     }
 
+    private static final float[] SCALES = {0.6f, 0.8f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f};
+
+    public static float scale(El e) {
+        Float f = Config.get().scales.get(e.id);
+        return f == null ? 1.0f : f;
+    }
+
+    public static void cycleScale(El e) {
+        float cur = scale(e);
+        float next = SCALES[0];
+        for (int i = 0; i < SCALES.length; i++) {
+            if (Math.abs(SCALES[i] - cur) < 0.01f) { next = SCALES[(i + 1) % SCALES.length]; break; }
+        }
+        Config.get().scales.put(e.id, next);
+    }
+
     private Layout() { }
 }

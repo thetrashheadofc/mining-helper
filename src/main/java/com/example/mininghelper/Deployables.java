@@ -13,7 +13,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 5-minute timer for placed deployables (Glacite Lantern, Will-o'-wisp by default).
+ * 5-minute timer for placed deployables (Will-o'-wisp by default).
  * Starts when the orb's name hologram is seen, or manually with /mh deploy.
  */
 public final class Deployables {
@@ -83,6 +83,16 @@ public final class Deployables {
         return null;
     }
 
+    /** New server/instance: all deployables are gone. */
+    public static void reset() {
+        ACTIVE.clear();
+        COOLDOWN.clear();
+    }
+
+    public static boolean hasActive() {
+        return !ACTIVE.isEmpty();
+    }
+
     public static void tick(long now) {
         if (ACTIVE.isEmpty()) return;
         for (Map.Entry<String, D> e : new ArrayList<>(ACTIVE.entrySet())) {
@@ -97,7 +107,9 @@ public final class Deployables {
     public static List<String> lines(long now) {
         List<String> out = new ArrayList<>();
         if (!Config.get().deployableTimer) return out;
-        for (D d : ACTIVE.values()) out.add("\u00a76" + d.label + ": \u00a7f" + Timers.fmt(d.end - now));
+        for (D d : ACTIVE.values()) {
+            out.add("\u00a7b\u00a7l" + d.label + " \u00a78\u00bb " + Timers.timeColor(d.end - now) + Timers.fmt(d.end - now));
+        }
         return out;
     }
 

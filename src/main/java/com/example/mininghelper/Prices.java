@@ -22,6 +22,7 @@ public final class Prices {
 
     private static volatile Map<String, double[]> prices = Map.of(); // id -> {instasell, sellOffer}
     private static volatile Map<String, String> nameToId = Map.of();
+    private static volatile Map<String, String[]> info = Map.of();   // id -> {name, tier}
     private static volatile long lastFetch;
     private static volatile boolean fetching;
 
@@ -37,6 +38,34 @@ public final class Prices {
 
     public static String idForName(String name) {
         return nameToId.get(name.replaceAll("\u00a7.", "").toLowerCase(Locale.ROOT).trim());
+    }
+
+    public static String displayName(String id) {
+        String[] i = info.get(id);
+        if (i != null) return i[0];
+        StringBuilder sb = new StringBuilder();
+        for (String w : id.toLowerCase(Locale.ROOT).split("_")) {
+            if (w.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Character.toUpperCase(w.charAt(0))).append(w.substring(1));
+        }
+        return sb.toString();
+    }
+
+    /** Rarity colour code for an item id. */
+    public static String tierColor(String id) {
+        String[] i = info.get(id);
+        String tier = i == null ? "COMMON" : i[1];
+        return switch (tier) {
+            case "UNCOMMON" -> "\u00a7a";
+            case "RARE" -> "\u00a79";
+            case "EPIC" -> "\u00a75";
+            case "LEGENDARY" -> "\u00a76";
+            case "MYTHIC" -> "\u00a7d";
+            case "DIVINE" -> "\u00a7b";
+            case "SPECIAL", "VERY_SPECIAL" -> "\u00a7c";
+            default -> "\u00a7f";
+        };
     }
 
     public static void maybeRefresh() {
@@ -80,16 +109,20 @@ public final class Prices {
     private static void parseItems(String body) {
         try {
             JsonArray arr = JsonParser.parseString(body).getAsJsonObject().getAsJsonArray("items");
-            Map<String, String> m = new HashMap<>();
+            Map<String, String> names = new HashMap<>();
+            Map<String, String[]> inf = new HashMap<>();
             for (JsonElement el : arr) {
                 JsonObject o = el.getAsJsonObject();
                 if (!o.has("id") || !o.has("name")) continue;
                 String id = o.get("id").getAsString();
                 if (!prices.containsKey(id)) continue;
-                String name = o.get("name").getAsString().replaceAll("\u00a7.", "").toLowerCase(Locale.ROOT).trim();
-                m.putIfAbsent(name, id);
+                String name = o.get("name").getAsString().replaceAll("\u00a7.", "").trim();
+                String tier = o.has("tier") ? o.get("tier").getAsString() : "COMMON";
+                names.putIfAbsent(name.toLowerCase(Locale.ROOT), id);
+                inf.put(id, new String[]{name, tier});
             }
-            nameToId = m;
+            info = inf;
+            nameToId = names;
         } catch (Exception ignored) { }
     }
 

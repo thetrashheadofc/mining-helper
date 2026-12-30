@@ -24,13 +24,15 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/** Glue: chat, ticking, area detection, loadout warning, shaft announce, sack parsing. */
+/** Glue: chat, ticking, area detection, loadout warning, shaft announce, wisp reminder, sack parsing. */
 public final class Trackers {
     private static String area = "";
     private static int loadout = -1;
     private static long ticks;
     private static long shaftDue = -1;
+    private static long wispDue = -1;
     private static Supplier<Screen> pendingScreen;
+    private static Object lastLevel;
 
     // ---------------- chat ----------------
     public static void onChat(Component message) {
@@ -38,13 +40,16 @@ public final class Trackers {
         AbilityTracker.onChat(raw);
         Powder.onChat(raw);
 
-        try {
-            Matcher m = Pattern.compile(Config.get().loadoutPattern).matcher(raw);
-            if (m.find()) {
-                loadout = Integer.parseInt(m.group(1));
-                checkLoadout();
-            }
-        } catch (Exception ignored) { }
+        // Player chat always has "Name: text", so skip anything with a colon (nobody can fake a loadout switch).
+        if (!raw.contains(":")) {
+            try {
+                Matcher m = Pattern.compile(Config.get().loadoutPattern).matcher(raw);
+                if (m.find()) {
+                    loadout = Integer.parseInt(m.group(1));
+                    checkLoadout();
+                }
+            } catch (Exception ignored) { }
+        }
 
         if (raw.startsWith("[Sacks]")) parseSacks(message);
     }
@@ -79,6 +84,11 @@ public final class Trackers {
         pendingScreen = s;
     }
 
+    public static void setLoadout(int n) {
+        loadout = n;
+        checkLoadout();
+    }
+
     public static void tick(Minecraft mc) {
         ticks++;
         if (pendingScreen != null) {
@@ -91,34 +101,75 @@ public final class Trackers {
         Deployables.tick(now);
         if (mc.player == null) return;
 
+        // joined a new server / instance: everything placed is gone
+        if (mc.level != lastLevel) {
+            lastLevel = mc.level;
+            newInstance();
+        }
+
         if (ticks % 20 == 0) {
             checkArea(mc);
             Profit.scanInventory(mc);
             Prices.maybeRefresh();
         }
-        if (ticks % 10 == 0) Deployables.scan(mc, now);
+        if (ticks % 10 == 0) {
+            Deployables.scan(mc, now);
+            AbilityTracker.updateHeld(mc);
+        }
         if (ticks % 1200 == 0) Profit.saveIfDirty();
         if (shaftDue > 0 && ticks >= shaftDue) {
             shaftDue = -1;
             announceShaft(mc);
         }
+        if (wispDue > 0 && ticks >= wispDue) {
+            wispDue = -1;
+            if (Config.get().wispReminder && !Deployables.hasActive()) {
+                Announcer.show("\u00a7bPlace your Will-o'-wisp!");
+            }
+        }
+    }
+
+    private static void newInstance() {
+        area = "";
+        shaftDue = -1;
+        wispDue = -1;
+        Deployables.reset();
+        Profit.resetBaseline();
     }
 
     // ---------------- area ----------------
-    /** Reads "Area: ..." from the SkyBlock tab list (needs the Area tab widget enabled on Hypixel). */
-    private static void checkArea(Minecraft mc) {
+    /**
+     * Finds the current area. Uses "Area:" in the tab list first, then falls back to any tab or
+     * scoreboard text that mentions the Glacite Tunnels / a Mineshaft.
+     */
+    private static String detectArea(Minecraft mc) {
         ClientPacketListener conn = mc.getConnection();
-        if (conn == null) return;
-        String found = null;
-        for (PlayerInfo info : conn.getOnlinePlayers()) {
-            Component name = info.getTabListDisplayName();
-            if (name == null) continue;
-            String s = name.getString().trim();
-            if (s.regionMatches(true, 0, "Area:", 0, 5)) {
-                found = s.substring(5).trim();
-                break;
+        String tabArea = null;
+        boolean tunnels = false, shaft = false;
+        if (conn != null) {
+            for (PlayerInfo info : conn.getOnlinePlayers()) {
+                Component name = info.getTabListDisplayName();
+                if (name == null) continue;
+                String s = clean(name.getString());
+                String low = s.toLowerCase(Locale.ROOT);
+                if (tabArea == null && low.startsWith("area:")) tabArea = s.substring(5).trim();
+                if (low.contains("glacite tunnels")) tunnels = true;
+                if (low.contains("mineshaft")) shaft = true;
             }
         }
+        for (String line : sidebar(mc)) {
+            String low = clean(line).toLowerCase(Locale.ROOT);
+            if (low.contains("glacite tunnels")) tunnels = true;
+            if (low.contains("mineshaft")) shaft = true;
+        }
+        if (tabArea != null) return tabArea;
+        if (shaft) return "Glacite Mineshaft";
+        if (tunnels) return "Glacite Tunnels";
+        return null;
+    }
+
+    private static void checkArea(Minecraft mc) {
+        String found = detectArea(mc);
         if (found == null || found.equals(area)) return;
         area = found;
         Config c = Config.get();
@@ -133,7 +184,10 @@ public final class Trackers {
             }
         }
         checkLoadout();
-        if (c.shaftPopup && lower.contains("mineshaft")) shaftDue = ticks + 60; // ~3s so entities have loaded
+        if (lower.contains("mineshaft")) {
+            if (c.shaftPopup) shaftDue = ticks + 60;     // ~3s so entities have loaded
+            if (c.wispReminder) wispDue = ticks + 200;   // 10s into the shaft
+        }
     }
 
     // ---------------- loadout ----------------
@@ -190,6 +244,18 @@ public final class Trackers {
             PlayerTeam team = sb.getPlayersTeam(owner);
             out.add(PlayerTeam.formatNameForTeam(team, Component.literal(owner)).getString());
         }
+        return out;
+    }
+
+    /** For /mh debug: what the mod currently sees. */
+    public static List<String> debug(Minecraft mc) {
+        List<String> out = new ArrayList<>();
+        out.add("area=" + (area.isEmpty() ? "(none detected)" : area) + "  loadout=" + (loadout == -1 ? "unknown" : loadout));
+        out.add(AbilityTracker.debug());
+        out.add("prices loaded=" + Prices.ready() + "  deployables tracked=" + Deployables.hasActive());
+        String det = mc.player == null ? "n/a" : String.valueOf(detectArea(mc));
+        out.add("detectArea()=" + det);
+        for (String s : sidebar(mc)) out.add("sidebar: " + clean(s));
         return out;
     }
 
